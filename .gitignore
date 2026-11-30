@@ -1,0 +1,14 @@
+# build output
+*.exe
+*.test
+*.out
+coverage.*
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Python caches from the golden-file generator
+__pycache__/
