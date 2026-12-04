@@ -33,11 +33,13 @@ type TASConfig struct {
 // tuning seeds (see docs/benchmark_results.md, "alpha sensitivity"); MaxWait
 // is an operator bound, not a tuned constant.
 func DefaultTASConfig() TASConfig {
-	return TASConfig{AgingRate: DefaultAgingRate, MaxWait: 30 * time.Second}
+	return TASConfig{AgingRate: DefaultAgingRate, TrajectoryAging: true, MaxWait: 30 * time.Second}
 }
 
-// DefaultAgingRate is the alpha used when none is given.
-const DefaultAgingRate = 0.25
+// DefaultAgingRate is the alpha used when none is given. Chosen with
+// trajectory-level aging on tuning seeds 9000-9002: the largest mean-latency
+// gain whose sustained-load p99 stays within FIFO's run-to-run range.
+const DefaultAgingRate = 1.0
 
 // TrajectoryPolicy is Trajectory-Aware Scheduling (TAS).
 //
