@@ -34,6 +34,7 @@ func main() {
 	trajAlphas := flag.String("traj-alphas", "0.1,0.25,0.5,1,2", "aging rates to compare with trajectory-level aging in -suite tune")
 	trajAging := flag.Bool("traj-aging", scheduler.DefaultTASConfig().TrajectoryAging, "TAS: age on the trajectory's accumulated wait instead of the current call's wait")
 	outDir := flag.String("out", "results", "output directory")
+	only := flag.String("scenarios", "", "comma-separated scenario names to run (default: all in the suite)")
 	warmup := flag.Bool("warmup", true, "run one discarded warm-up per policy first")
 	flag.Parse()
 
@@ -77,6 +78,23 @@ func main() {
 	}
 	if *seed != 0 {
 		sc.BaseSeed = *seed
+	}
+	if *only != "" {
+		keep := map[string]bool{}
+		for _, name := range strings.Split(*only, ",") {
+			keep[strings.TrimSpace(name)] = true
+		}
+		var picked []benchmark.Scenario
+		for _, s := range sc.Scenarios {
+			if keep[s.Name] {
+				picked = append(picked, s)
+			}
+		}
+		if len(picked) == 0 {
+			fmt.Fprintln(os.Stderr, "no scenario matches -scenarios", *only)
+			os.Exit(2)
+		}
+		sc.Scenarios = picked
 	}
 
 	start := time.Now()
