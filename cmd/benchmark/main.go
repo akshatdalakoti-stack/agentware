@@ -30,14 +30,16 @@ func main() {
 	seed := flag.Uint64("seed", 0, "base seed (default 1000 for main/quick, 9000 for tune)")
 	alpha := flag.Float64("alpha", scheduler.DefaultAgingRate, "TAS aging rate")
 	maxWait := flag.Duration("maxwait", scheduler.DefaultTASConfig().MaxWait, "TAS maximum wait (unscaled)")
-	alphas := flag.String("alphas", "0,0.05,0.1,0.25,0.5,1,2", "aging rates to compare in -suite tune")
+	alphas := flag.String("alphas", "0,0.25,1", "aging rates to compare with call-level aging in -suite tune")
+	trajAlphas := flag.String("traj-alphas", "0.1,0.25,0.5,1,2", "aging rates to compare with trajectory-level aging in -suite tune")
+	trajAging := flag.Bool("traj-aging", scheduler.DefaultTASConfig().TrajectoryAging, "TAS: age on the trajectory's accumulated wait instead of the current call's wait")
 	outDir := flag.String("out", "results", "output directory")
 	warmup := flag.Bool("warmup", true, "run one discarded warm-up per policy first")
 	flag.Parse()
 
 	mock := executor.DefaultMockConfig()
 	mock.TimeScale = *scale
-	tas := scheduler.TASConfig{AgingRate: *alpha, MaxWait: *maxWait}
+	tas := scheduler.TASConfig{AgingRate: *alpha, MaxWait: *maxWait, TrajectoryAging: *trajAging}
 
 	sc := benchmark.SuiteConfig{Reps: *reps, Workers: *workers, Mock: mock, Warmup: *warmup, Log: os.Stderr}
 	switch *suite {
@@ -53,22 +55,22 @@ func main() {
 		sc.Scenarios = benchmark.TuneSuite()
 		sc.BaseSeed = 9000
 		sc.Variants = []benchmark.Variant{{Label: benchmark.PolicyFIFO, Policy: benchmark.PolicyFIFO}}
-		for _, a := range strings.Split(*alphas, ",") {
-			v, err := strconv.ParseFloat(strings.TrimSpace(a), 64)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "bad -alphas:", err)
-				os.Exit(2)
+		addVariants := func(list string, trajectory bool, tag string) {
+			for _, a := range strings.Split(list, ",") {
+				v, err := strconv.ParseFloat(strings.TrimSpace(a), 64)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "bad alpha list:", err)
+					os.Exit(2)
+				}
+				sc.Variants = append(sc.Variants, benchmark.Variant{
+					Label:  fmt.Sprintf("tas-%s(a=%g)", tag, v),
+					Policy: benchmark.PolicyTAS,
+					TAS:    scheduler.TASConfig{AgingRate: v, MaxWait: *maxWait, TrajectoryAging: trajectory},
+				})
 			}
-			sc.Variants = append(sc.Variants, benchmark.Variant{
-				Label:  fmt.Sprintf("tas(a=%g)", v),
-				Policy: benchmark.PolicyTAS,
-				TAS:    scheduler.TASConfig{AgingRate: v, MaxWait: *maxWait},
-			})
 		}
-		// pure SRPT without any fairness bound, to show the starvation risk
-		sc.Variants = append(sc.Variants, benchmark.Variant{
-			Label: "tas(a=0,nocap)", Policy: benchmark.PolicyTAS, TAS: scheduler.TASConfig{AgingRate: 0, MaxWait: 0},
-		})
+		addVariants(*alphas, false, "call")
+		addVariants(*trajAlphas, true, "traj")
 	default:
 		fmt.Fprintln(os.Stderr, "unknown -suite", *suite)
 		os.Exit(2)
@@ -98,6 +100,7 @@ func main() {
 		"tool_latency_ms": []float64{float64(mock.ToolMin) / 1e6 * *scale, float64(mock.ToolMax) / 1e6 * *scale},
 		"fail_prob":       mock.LLMFailProb,
 		"tas_alpha":       *alpha,
+		"tas_traj_aging":  *trajAging,
 		"tas_maxwait":     maxWait.String() + " (unscaled)",
 		"go":              runtime.Version(),
 		"os_arch":         runtime.GOOS + "/" + runtime.GOARCH,

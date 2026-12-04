@@ -15,6 +15,14 @@ type TASConfig struct {
 	//   alpha = 0    : pure weighted shortest-remaining-work (can starve)
 	//   alpha -> inf : oldest-runnable first, i.e. request-level FIFO
 	AgingRate float64
+	// TrajectoryAging selects what "waiting time" means in the score.
+	//   false: only the wait of the trajectory's current call (resets every
+	//          time the trajectory is served)
+	//   true:  everything the trajectory has waited so far (sum of the queue
+	//          waits of its earlier calls) plus the current wait. A long task
+	//          then builds up credit across its steps instead of starting
+	//          from zero at every step.
+	TrajectoryAging bool
 	// MaxWait is a hard fairness bound: a trajectory whose current call has
 	// been runnable for at least MaxWait is dispatched before anything else
 	// (oldest first). Zero disables the bound.
@@ -78,8 +86,19 @@ func (p *TrajectoryPolicy) Name() string { return "tas" }
 
 // Key computes the scheduling key of a trajectory that became runnable at
 // readySince. Exported for tests and documentation.
+//
+//	key = R/w + alpha*readySince                    (call-level aging)
+//	key = R/w + alpha*(readySince - waitedBefore)   (trajectory-level aging)
+//
+// waitedBefore (the trajectory's accumulated queue wait) does not change
+// while the trajectory sits in the heap, so the key stays time-invariant in
+// both modes.
 func (p *TrajectoryPolicy) Key(t *agent.Trajectory, readySince time.Time) float64 {
-	return t.EstimatedRemainingWork/t.BasePriority + p.cfg.AgingRate*millisSince(p.epoch, readySince)
+	agingTime := millisSince(p.epoch, readySince)
+	if p.cfg.TrajectoryAging {
+		agingTime -= float64(t.AccumulatedWaitTime) / float64(time.Millisecond)
+	}
+	return t.EstimatedRemainingWork/t.BasePriority + p.cfg.AgingRate*agingTime
 }
 
 func (p *TrajectoryPolicy) entryFor(t *agent.Trajectory) *tasEntry {

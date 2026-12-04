@@ -321,3 +321,25 @@ func TestTASTieBreakByProgress(t *testing.T) {
 		t.Fatal("equal keys: the further-along trajectory should go first")
 	}
 }
+
+// Trajectory-level aging: a trajectory that has already waited a lot in
+// earlier steps outranks a fresh one with somewhat less remaining work.
+func TestTASTrajectoryAgingUsesAccumulatedWait(t *testing.T) {
+	for _, mode := range []bool{false, true} {
+		h := newHarness(t, TASConfig{AgingRate: 1, TrajectoryAging: mode})
+		veteran := h.traj("veteran", 1000, 1, 1)
+		veteran.AccumulatedWaitTime = 900 * time.Millisecond // waited in earlier steps
+		fresh := h.traj("fresh", 300, 1, 1)
+		h.add(veteran, ms(0))
+		h.add(fresh, ms(0))
+		id, _ := h.dispatch(index(veteran, fresh), ms(0))
+		// call-level: 1000 vs 300 -> fresh; trajectory-level: 1000-900=100 vs 300 -> veteran
+		want := "fresh"
+		if mode {
+			want = "veteran"
+		}
+		if id != want {
+			t.Fatalf("TrajectoryAging=%v: picked %s, want %s", mode, id, want)
+		}
+	}
+}
