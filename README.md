@@ -88,8 +88,9 @@ Real output from this repository. The commands are shown at the top of each wind
 
 ![benchmark CLI output](docs/images/benchmark-run.png)
 
-**Cost of one scheduling decision.** TAS stays under 1 µs from 10 to 10,000
-runnable trajectories; the PriorityGate port grows linearly:
+**Cost of one scheduling decision.** In this run TAS took 0.42–1.12 µs from 10 to
+10,000 runnable trajectories (O(log n)), while the PriorityGate port grew
+linearly from 0.64 µs to 439 µs:
 
 ![policy micro-benchmark output](docs/images/policy-cost.png)
 
