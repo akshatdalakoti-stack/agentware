@@ -72,6 +72,27 @@ Every table, the tuning study and the full-scale check:
 [docs/benchmark_results.md](docs/benchmark_results.md). Raw data is in
 [`results/`](results/).
 
+## Screenshots
+
+Real output from this repository. The commands are shown at the top of each window.
+
+**All tests pass under the race detector (65 tests):**
+
+![go test -race output](docs/images/tests.png)
+
+**Comparison tables (5 repetitions per scenario):**
+
+![FIFO vs PriorityGate vs TAS results table](docs/images/results-table.png)
+
+**A quick benchmark run (50 tasks, 2 repetitions):**
+
+![benchmark CLI output](docs/images/benchmark-run.png)
+
+**Cost of one scheduling decision.** TAS stays under 1 µs from 10 to 10,000
+runnable trajectories; the PriorityGate port grows linearly:
+
+![policy micro-benchmark output](docs/images/policy-cost.png)
+
 ## ⚠️ Limitations: read before quoting any number
 
 These results come from a **simulation**. They show how the policies order
@@ -156,6 +177,7 @@ scheduler/    Policy interface; FIFO, PriorityGate port, TAS (two heaps)
 executor/     Engine (trajectory manager + worker pool), Backend, MockBackend
 benchmark/    workload generator, simulated agents, metrics, reports, suites
 cmd/benchmark CLI
+cmd/trace     per-call timeline of one small burst, as JSON
 docs/         design notes, architecture, algorithm, benchmark results
 results/      raw benchmark output (JSON, CSV, Markdown)
 ```

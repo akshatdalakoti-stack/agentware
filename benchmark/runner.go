@@ -66,10 +66,36 @@ type trajRecord struct {
 	completed bool
 	waits     []float64 // ms, one per executed call
 	totalWait float64
+	calls     []CallTrace
+}
+
+// CallTrace is one executed call, in seconds since the start of the run.
+type CallTrace struct {
+	Type  string  `json:"type"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+}
+
+// TaskTrace is one trajectory's timeline, in seconds since the start of the
+// run. It is what the timeline figure in the README is drawn from.
+type TaskTrace struct {
+	ID        string      `json:"id"`
+	Tenant    string      `json:"tenant"`
+	Calls     int         `json:"planned_calls"`
+	Submitted float64     `json:"submitted"`
+	Finished  float64     `json:"finished"`
+	Completed bool        `json:"completed"`
+	Spans     []CallTrace `json:"calls"`
 }
 
 // Run executes the plans under one policy and measures them.
 func Run(rc RunConfig, plans []TrajectoryPlan) (RunResult, error) {
+	res, _, err := RunWithTrace(rc, plans)
+	return res, err
+}
+
+// RunWithTrace is Run plus the per-call timeline of every trajectory.
+func RunWithTrace(rc RunConfig, plans []TrajectoryPlan) (RunResult, []TaskTrace, error) {
 	mock := executor.NewMockBackend(rc.Mock)
 	start := time.Now()
 	policy := buildPolicy(rc, start)
@@ -82,7 +108,7 @@ func Run(rc RunConfig, plans []TrajectoryPlan) (RunResult, error) {
 		Estimator:          est,
 	}, policy, mock)
 	if err := eng.Start(context.Background()); err != nil {
-		return RunResult{}, err
+		return RunResult{}, nil, err
 	}
 
 	records := make([]trajRecord, len(plans))
@@ -109,12 +135,25 @@ func Run(rc RunConfig, plans []TrajectoryPlan) (RunResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := eng.Shutdown(ctx); err != nil {
-		return RunResult{}, err
+		return RunResult{}, nil, err
 	}
 	if firstErr != nil {
-		return RunResult{}, firstErr
+		return RunResult{}, nil, firstErr
 	}
-	return collect(rc, plans, records, eng.Stats(), start), nil
+	traces := make([]TaskTrace, len(records))
+	for i := range records {
+		r := &records[i]
+		traces[i] = TaskTrace{
+			ID:        r.plan.ID,
+			Tenant:    r.plan.Tenant,
+			Calls:     r.plan.TrueCalls,
+			Submitted: r.submitted.Sub(start).Seconds(),
+			Finished:  r.finished.Sub(start).Seconds(),
+			Completed: r.completed,
+			Spans:     r.calls,
+		}
+	}
+	return collect(rc, plans, records, eng.Stats(), start), traces, nil
 }
 
 // runAgent is the simulated agent. It submits one step at a time and waits
@@ -140,17 +179,19 @@ func runAgent(eng *executor.Engine, rc RunConfig, rec *trajRecord, start time.Ti
 	for _, step := range p.Steps {
 		// submit every call of the step, then retry failures one round at a time
 		type pending struct {
-			call    PlannedCall
-			attempt int
-			ch      <-chan agent.CallResult
+			call     PlannedCall
+			attempt  int
+			ch       <-chan agent.CallResult
+			submitAt time.Time
 		}
 		var inFlight []pending
 		for _, pc := range step {
+			at := time.Now()
 			ch, err := eng.Submit(id, agent.CallSpec{Type: pc.Type, Step: pc.Index})
 			if err != nil {
 				return fmt.Errorf("submit %s: %w", p.ID, err)
 			}
-			inFlight = append(inFlight, pending{call: pc, ch: ch})
+			inFlight = append(inFlight, pending{call: pc, ch: ch, submitAt: at})
 		}
 		for len(inFlight) > 0 {
 			var retry []pending
@@ -159,15 +200,22 @@ func runAgent(eng *executor.Engine, rc RunConfig, rec *trajRecord, start time.Ti
 				w := float64(r.QueueWait) / float64(time.Millisecond)
 				rec.waits = append(rec.waits, w)
 				rec.totalWait += w
+				began := pd.submitAt.Add(r.QueueWait)
+				rec.calls = append(rec.calls, CallTrace{
+					Type:  pd.call.Type.String(),
+					Start: began.Sub(start).Seconds(),
+					End:   began.Add(r.ExecTime).Sub(start).Seconds(),
+				})
 				if r.Err == nil {
 					continue
 				}
 				if pd.attempt < len(pd.call.Attempts)-1 {
+					at := time.Now()
 					ch, err := eng.Submit(id, agent.CallSpec{Type: pd.call.Type, Step: pd.call.Index, Attempt: pd.attempt + 1})
 					if err != nil {
 						return fmt.Errorf("retry %s: %w", p.ID, err)
 					}
-					retry = append(retry, pending{call: pd.call, attempt: pd.attempt + 1, ch: ch})
+					retry = append(retry, pending{call: pd.call, attempt: pd.attempt + 1, ch: ch, submitAt: at})
 					continue
 				}
 				// Out of retries: the agent gives up. Fail cancels any sibling
